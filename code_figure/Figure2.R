@@ -51,6 +51,16 @@ merged_obj <- CellCycleScoring(merged_obj, s.features = s.genes, g2m.features = 
 
 mki67_expr <- FetchData(merged_obj, vars = "MKI67")$MKI67
 
+# Locked union (script_composite_union): Phase_enhanced in {S, G2/M} OR MKI67 > 0.
+# Seurat Phase alone is the rejected manuscript_text_union (see Figure3.R header).
+merged_obj$CC_Difference <- merged_obj$S.Score - merged_obj$G2M.Score
+merged_obj$Phase_enhanced <- case_when(
+  merged_obj$G2M.Score > 0.1 & merged_obj$G2M.Score > merged_obj$S.Score ~ "G2/M",
+  merged_obj$S.Score > 0.1 & merged_obj$S.Score > merged_obj$G2M.Score ~ "S",
+  abs(merged_obj$CC_Difference) < 0.1 ~ "G1/S",
+  TRUE ~ "G1"
+)
+
 # sample_list <- SplitObject(merged_obj, split.by = "Patient")
 # 
 # run_sample_specific_cc <- function(obj) {
@@ -94,7 +104,7 @@ table(merged_obj$Phase_enhanced)
 table(merged_obj$Phase)
 
 merged_obj$Ki67_status <- ifelse(
-  merged_obj$Phase == c("G2M") | mki67_expr > 0, 
+  merged_obj$Phase_enhanced %in% c("G2/M", "S") | mki67_expr > 0,
   "Ki67+",
   "Ki67-"
 )
@@ -107,9 +117,11 @@ df <- df %>%
     Ki67_Positive = Ki67_status == "Ki67+"
   )
 
+# IDHmt-only labels for this script. Do not load results/metadata_df_new.rds
+# (full 256,627-cell table used by Figure3); that swap mixed cohorts and
+# aborted a clean checkout when the file was absent.
+dir.create("results", recursive = TRUE, showWarnings = FALSE)
 saveRDS(df, file = "results/metadata_df_IDHmt_only.rds")
-
-df <- readRDS("results/metadata_df_new.rds")
 
 ki67_high_pct <- round(mean(df$Ki67_status == "Ki67+") * 100, 2)
 ki67_high_pct
