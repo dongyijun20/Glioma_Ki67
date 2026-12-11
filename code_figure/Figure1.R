@@ -125,7 +125,7 @@ sample_stats$Patient <- factor(sample_stats$Patient, levels = sample_order)
 p_main <- ggplot(composition_df, aes(x = Patient, y = cell_count, fill = lineage)) +
   geom_bar(stat = "identity", position = "fill", width = 0.9) +
   scale_fill_manual(values = lineage_colors) +
-  scale_y_continuous(labels = percent_format(accuracy = 1)) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
   theme_classic() +
   labs(x = NULL, y = "Fraction of cells (%)", fill = "Lineage") +
   theme(
@@ -149,60 +149,74 @@ p_combined
 dev.off()
 
 ## Supplementary Figure 1A-B: composition of overall lineage and cell types------
+# Sunburst helpers are not defined in this repository. Calling them aborts
+# regeneration after Fig1D and before Fig1E-F. Skip unless they are already loaded.
 meta_df <- df
 table(meta_df$Grade)
-sunburst_df <- prepare_sunburst_data(meta_df)
-grades <- unique(meta_df$Grade)
+if (exists("prepare_sunburst_data", mode = "function") &&
+    exists("plot_sunburst_chart", mode = "function")) {
+  sunburst_df <- prepare_sunburst_data(meta_df)
+  grades <- unique(meta_df$Grade)
 
-plots <- list()
+  plots <- list()
 
-for (g in grades) {
-  message("Plotting Grade ", g)
-  meta_g <- meta_df %>% filter(Grade == g)
-  sunburst_df <- prepare_sunburst_data(meta_g)
-  plots[[g]] <- plot_sunburst_chart(sunburst_df, title = paste("Grade", g))
+  for (g in grades) {
+    message("Plotting Grade ", g)
+    meta_g <- meta_df %>% filter(Grade == g)
+    sunburst_df <- prepare_sunburst_data(meta_g)
+    plots[[g]] <- plot_sunburst_chart(sunburst_df, title = paste("Grade", g))
+  }
+
+  htmlwidgets::saveWidget(plots[["LGG (II-III)"]], "figures/Sup_Fig1A.html")
+  htmlwidgets::saveWidget(plots[["GBM (IV)"]], "figures/Sup_Fig1B.html")
+} else {
+  message("Skipping sunburst panels: prepare_sunburst_data/plot_sunburst_chart are not defined")
 }
-
-htmlwidgets::saveWidget(plots[["LGG (II-III)"]], "figures/Sup_Fig1A.html")
-htmlwidgets::saveWidget(plots[["GBM (IV)"]], "figures/Sup_Fig1B.html")
 
 ## Supplementary Figure 1C: infercnv identify tumor cells----------
-counts <- GetAssayData(merged_obj_subset, assay = "RNA", slot = "counts")  
-if (!inherits(counts, "dgCMatrix")) {
-  counts <- as(counts, "dgCMatrix")
+# InferCNV output is already loaded above. This rebuild uses merged_obj_subset
+# before that object exists (it is created later for the heatmap) and would
+# overwrite results/infercnv_out. Skip unless a subset is already in memory.
+if (exists("merged_obj_subset")) {
+  counts <- GetAssayData(merged_obj_subset, assay = "RNA", slot = "counts")
+  if (!inherits(counts, "dgCMatrix")) {
+    counts <- as(counts, "dgCMatrix")
+  }
+
+  annotations <- merged_obj_subset@meta.data %>%
+    dplyr::select(lineage) %>%
+    tibble::rownames_to_column("cell")
+
+  write.table(annotations, file = "results/cnv_annotations.txt",
+              sep = "\t", row.names = FALSE, col.names = FALSE, quote = FALSE)
+
+  gene_order_file <- "~/neurosurgery/NES/reference/geneLocate.txt"
+
+  infercnv_obj <- CreateInfercnvObject(
+    raw_counts_matrix = counts,
+    annotations_file = "results/cnv_annotations.txt",
+    delim = "\t",
+    gene_order_file = gene_order_file,
+    ref_group_names = c("Myeloid")
+  )
+
+  infercnv_obj <- infercnv::run(
+    infercnv_obj,
+    cutoff = 0.1,
+    out_dir = "results/infercnv_out",
+    cluster_by_groups = TRUE,
+    denoise = TRUE,
+    HMM = TRUE,
+    resume_mode = T,
+    output_format = 'pdf',
+    num_threads = 10
+  )
+} else {
+  message("Skipping inferCNV rebuild: merged_obj_subset is not defined")
 }
 
-annotations <- merged_obj_subset@meta.data %>%
-  dplyr::select(lineage) %>%
-  rownames_to_column("cell")
-
-write.table(annotations, file = "results/cnv_annotations.txt",
-            sep = "\t", row.names = FALSE, col.names = FALSE, quote = FALSE)
-
-gene_order_file <- "~/neurosurgery/NES/reference/geneLocate.txt"
-
-infercnv_obj <- CreateInfercnvObject(
-  raw_counts_matrix = counts,
-  annotations_file = "results/cnv_annotations.txt",
-  delim = "\t",
-  gene_order_file = gene_order_file,
-  ref_group_names = c("Myeloid")
-)
-
-infercnv_obj <- infercnv::run(
-  infercnv_obj,
-  cutoff = 0.1,
-  out_dir = "results/infercnv_out",
-  cluster_by_groups = TRUE,
-  denoise = TRUE,
-  HMM = TRUE,
-  resume_mode = T,
-  output_format = 'pdf',
-  num_threads = 10
-)
-
 ## Figure 1E-F: umap and heatmap of important markers of cell types-----------
-pdf("figures/Fig1F.pdf", height = 5, width = 8)
+pdf("figures/Fig1E.pdf", height = 5, width = 8)
 DimPlot(merged_obj, group.by = "celltypes_minor", cols = celltypes_color) +
   theme(legend.position = "right")
 dev.off()
